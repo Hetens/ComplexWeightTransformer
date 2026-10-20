@@ -46,7 +46,11 @@ export default function Page() {
             <>
               Both models below reverse a sequence perfectly at the length they were trained on. Drag
               past 16 and they come apart. The real baseline here is parameter-matched, not smaller:
-              3.02M against 3.09M. Click any input cell to change a symbol.
+              3.02M against 3.09M. Click any input cell to change a symbol. One caveat that changed the
+              paper: both models here were trained at the same learning rate, which suits the complex
+              model. Trained at its own best rate, the real model scores 0.75 instead of 0.41; initialized
+              at the complex layers&rsquo; weight scale, it scores 0.80; and at its best rate with three times
+              the training, it catches up.
             </>
           }
         >
@@ -85,9 +89,11 @@ export default function Page() {
               separately in one fixed plane, the input side is a <em>saturating</em> absolute code that
               crowds every position past the training range together, and the answer side, where the
               input length is known, is roughly fractional, cleanly so only in the two-stream models.
-              Removing the clock&rsquo;s plane breaks those models; removing a same-rank control plane
-              barely touches them. In real models both removals hurt about equally. Five seeds per
-              condition; these analyses were not pre-registered.
+              Removing the clock&rsquo;s plane breaks those models; removing every other positional
+              direction barely touches them. Real models trained at their own best learning rate rely on
+              the clock too, less strongly; the real models shown here, trained at the shared rate, are
+              hurt about equally by both removals. Five seeds per condition; these analyses were not
+              pre-registered.
             </>
           }
         >
@@ -135,8 +141,8 @@ export default function Page() {
             <>
               To emit answer token <em>j</em>, the model must attend back exactly 2<em>j</em>+1 positions.
               A head doing the task by direct retrieval would sit on that staircase at every index.
-              Switch between the models: the parameter-matched real one, which scores 0.41, has the clean
-              head. The complex one, which scores 0.86, has essentially none.
+              Switch between the models: the parameter-matched real one, which scores 0.41 at the shared
+              learning rate, has the clean head. The complex one, which scores 0.86, has essentially none.
             </>
           }
         >
@@ -146,13 +152,15 @@ export default function Page() {
         <Section
           id="evidence"
           kicker="the committed evidence base"
-          title="270 runs, and what survived them"
+          title="What survived, and what did not"
           lede={
             <>
-              One effect survived round one: complex+NoPE roughly doubles exact-match length
-              generalization on order reversal. Round two then showed it is not a property of ℂ and not
-              out of reach of real width. What remains is a parameter-efficiency result on one task
-              out of six.
+              One effect survived round one: at a shared learning rate, complex+NoPE roughly doubles
+              exact-match length generalization on order reversal. Round two showed it is not a property
+              of ℂ. Round four showed most of it was how the baseline was trained: tuned separately, the
+              same-size real model scores 0.75 against 0.86; initialized at the complex layers&rsquo;
+              weight scale, 0.80 (not significantly different); and at its best rate with three times the
+              training, it catches up. The figures below are from the shared-rate runs.
             </>
           }
         >

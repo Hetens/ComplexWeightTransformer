@@ -146,8 +146,8 @@ export function LiveDemo() {
           value={acc["real-nope-d224-s0"]?.[0] ? acc["real-nope-d224-s0"][0].seqAcc.toFixed(2) : "…"}
           color="var(--series-real)" hint="parameter-matched, 3.02M vs 3.09M" />
         <Stat label="paper, 5 seeds" unit="@24"
-          value={length === 24 ? "0.86 vs 0.41" : "0.86 vs 0.41"}
-          hint="p = 0.0002 (Welch), n = 512 each" />
+          value="0.86 vs 0.75"
+          hint="each model at its own best learning rate (0.41 at the shared rate)" />
       </div>
     </Card>
   );
