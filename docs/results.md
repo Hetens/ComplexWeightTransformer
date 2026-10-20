@@ -1,9 +1,23 @@
 # Results & running log
 
-**TL;DR (current, 2026-07-28, two rounds, 270 runs).** The mechanism is falsified: trained complex QK
+**TL;DR (current, 2026-10-20, after round four).** The mechanism is falsified: trained complex QK weights
+show no RoPE-like phase structure (99 uniformity tests, one at p < 0.05). The one behavioural effect, on
+reverse at 1.5x the training length (complex+NoPE 0.856 ± 0.018 vs 0.407 ± 0.085 for the parameter-matched
+real baseline, both at lr 2e-3), is **mostly the baseline's training setup**. The real baseline at its own
+best lr (2.5e-4, default torch init) scores 0.752 ± 0.074 (gap 0.10, Welch p = 0.03). Initialized at the
+complex layers' variance 1/fan_in (`real_init=unit`), it tolerates lr 2e-3 and scores 0.802 ± 0.109 (gap
+0.05, Welch p = 0.34). At 30k steps the default-init baseline at 2.5e-4 reaches 0.875 ± 0.044 against
+complex 0.881 ± 0.037. A block-diagonal layout with no complex arithmetic matches complex (0.830) and is
+equally lr-robust. Every NoPE model has a positional "clock" (a rotating plane of the position-mean
+hidden state) that saturates past the training length; the matched-init real model relies on it as much as
+the complex one. All numbers: `scripts/paper_stats.py`. Write-ups: `paper/main.tex`,
+`docs/lesswrong-draft.md`.
+
+**Superseded TL;DR (2026-07-28, two rounds, 270 runs; the "tuned real baseline" below was in fact only
+trained at lr 2e-3).** The mechanism is falsified: trained complex QK
 weights show no RoPE-like phase structure at three scales, indistinguishable from random init even at
 full task mastery. One behavioural effect survives everything thrown at it: on reverse, complex+NoPE
-holds exact-match 0.856 ± 0.018 at 1.5x the training length against 0.407 ± 0.085 for a tuned real
+holds exact-match 0.856 ± 0.018 at 1.5x the training length against 0.407 ± 0.085 for a real
 baseline at equal parameters (p = 0.0002). Round two then established what that effect is *not*. It is
 not about complex numbers (a block-diagonal control with no complex arithmetic matches it, p = 0.31)
 and it is not beyond real width (a tuned real model reaches 0.868 at ~8x the parameters). What is left
@@ -552,6 +566,11 @@ Three readings, in decreasing order of confidence:
    A positive control for this statistic (the same probe on RoPE checkpoints, which are handed a fixed
    frequency by construction) is in [`next-directions.md`](next-directions.md): it fires, so the
    invariance above is a property of the models and not a blind spot of the measurement.
+   **Correction (2026-10-20, round five):** the control fires in only one of the three RoPE checkpoints
+   probed (real+RoPE d160). Complex+RoPE also holds a constant sweep (4.58 -> 4.57) and real+RoPE d224 has
+   no coherent last-block rotation, so this residual-stream statistic does not reliably show RoPE's own
+   rotation, which RoPE applies only inside attention. The paper therefore treats these as observations,
+   not a control, and treats "normalized position" as a hypothesis (no cross-length decoder was tested).
 3. **The depth dissociation is real but does not explain the behaviour, and it is not clean.** At the
    trained-length scale the split is total: at L=16 and L=24 all three parameter-matched real seeds
    read R^2 <= 0.002 at the last block while all four complex models read 0.96-0.99. Extending the
