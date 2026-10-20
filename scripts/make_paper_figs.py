@@ -26,17 +26,18 @@ from experiments.analysis import load_results
 # entity -> (label, hex, dash) ; fixed assignment, never cycled
 INK, INK2, MUTED, GRID, BASE = "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#c3c2b7"
 SERIES = {
-    ("complex+none", 160): ("complex+NoPE", "#2a78d6", "-"),
-    ("complex+none-noimag", 160): ("complex+NoPE (no input phase)", "#2a78d6", (0, (0.01, 3.0))),
-    ("complex+rope", 160): ("complex+RoPE", "#1baf7a", "-"),
-    ("real+none", 160): ("real+NoPE", "#eda100", "-"),
-    ("real+none", 224): ("real+NoPE (d224 matched)", "#eda100", (0, (3.4, 1.5))),
-    ("real+rope", 160): ("real+RoPE", "#008300", "-"),
-    ("real+rope", 224): ("real+RoPE (d224 matched)", "#008300", (0, (3.4, 1.5))),
-    ("real+learned", 160): ("real+learned", "#4a3aa7", "-"),
+    ("complex+none", 160): ("complex", "#2a78d6", "-"),
+    ("complex+none-noimag", 160): ("complex, no learnable input phase", "#2a78d6", (0, (0.01, 3.0))),
+    ("complex+rope", 160): ("complex, RoPE", "#1baf7a", "-"),
+    ("real+none", 160): ("dense real, width 160", "#eda100", "-"),
+    ("real+none", 224): ("dense real, width 224 (same params)", "#eda100", (0, (3.4, 1.5))),
+    ("real+rope", 160): ("dense real, width 160, RoPE", "#008300", "-"),
+    ("real+rope", 224): ("dense real, width 224, RoPE", "#008300", (0, (3.4, 1.5))),
+    ("real+learned", 160): ("dense real, width 160, learned PE", "#4a3aa7", "-"),
 }
 TASK_ORDER = ("reverse", "copy", "sort", "needle")
 TRAIN_MAX = 16
+CANONICAL_LR = 2e-3
 
 plt.rcParams.update({
     "font.size": 8, "axes.labelsize": 8, "axes.titlesize": 9, "legend.fontsize": 7.5,
@@ -73,7 +74,8 @@ def _style_axis(ax):
 def fig_acc_vs_length(df, metric: str = "seq_acc"):
     fig, axes = plt.subplots(2, 2, figsize=(6.4, 4.6), sharey=True)
     for ax, task in zip(axes.flat, TASK_ORDER):
-        d = df[df.task == task]
+        # the needle re-evaluations at 256-1024 belong to their own figure (fig_needle_long)
+        d = df[(df.task == task) & (df.length <= 128)]
         for (cond, dim), (label, color, dash) in SERIES.items():
             g = (d[(d.cond == cond) & (d.dim == dim)]
                  .groupby("length")[metric].agg(["mean", "std"]).reset_index())
@@ -93,9 +95,9 @@ def fig_acc_vs_length(df, metric: str = "seq_acc"):
         _style_axis(ax)
     axes[0, 0].text(TRAIN_MAX * 1.04, 0.06, "train max", color=MUTED, fontsize=6.5, rotation=90)
     for ax in axes[1, :]:
-        ax.set_xlabel("evaluation length")
+        ax.set_xlabel("test length")
     for ax in axes[:, 0]:
-        ax.set_ylabel("exact-match accuracy")
+        ax.set_ylabel("exact match")
     handles, labels = axes[0, 0].get_legend_handles_labels()
     handles = [_line_only(h) for h in handles]
     fig.legend(handles, labels, loc="lower center", ncol=4, frameon=False,
@@ -139,8 +141,8 @@ def fig_per_seed(df):
 ALG_LABEL = {
     "complex+none": ("complex  [[A,-B],[B,A]]", "#2a78d6"),
     "complex+none-split": ("split-complex  [[A,B],[B,A]]", "#7b5bd6"),
-    "complex+none-dual": ("dual  [[A,0],[B,A]]", "#c0499a"),
     "complex+none-diag": ("block-diagonal  [[A,0],[0,B]]", "#d1495b"),
+    "complex+none-dual": ("dual  [[A,0],[B,A]]", "#c0499a"),
 }
 
 
@@ -151,7 +153,10 @@ def fig_mechanism(df, L: int = 24):
     spread is attributable to the sharing pattern alone. Right: the real quality-vs-width curve, which
     asks whether an unconstrained real model can buy the same accuracy at any budget we swept.
     """
-    d = df[(df.task == "reverse") & (df.length == L)]
+    d_all = df[(df.task == "reverse") & (df.length == L) & (df.real_act == "gelu")]
+    # left panel and the complex reference: the canonical lr only, the same five seeds as the tables.
+    # Only the real width scan (right) picks a best lr per width, and it reads d_all for that.
+    d = d_all[d_all.lr == CANONICAL_LR]
     algs = [(k, v) for k, v in ALG_LABEL.items() if len(d[(d.cond == k) & (d.dim == 160)])]
     wide = sorted(x for x in d[d.cond == "real+none"].dim.unique())
     if len(algs) < 2 and len(wide) < 3:
@@ -163,26 +168,37 @@ def fig_mechanism(df, L: int = 24):
     rng = np.random.default_rng(0)
 
     ax = axes[0]
-    base = d[(d.cond == "real+none") & (d.dim == 224)].seq_acc.values
+    # the same-parameter dense baseline at ITS best learning rate, not the shared one (0.75 vs 0.41)
+    b224 = d_all[(d_all.cond == "real+none") & (d_all.dim == 224) & d_all.converged]
+    best_lr = b224.groupby("lr").seq_acc.mean().idxmax() if len(b224) else None
+    base = b224[b224.lr == best_lr].seq_acc.values if best_lr is not None else np.array([])
     for i, (cond, (label, color)) in enumerate(algs):
         v = d[(d.cond == cond) & (d.dim == 160)].seq_acc.values
         y = len(algs) - 1 - i
         ax.scatter(v, np.full_like(v, float(y)) + rng.uniform(-0.13, 0.13, len(v)), s=16,
                    color=color, zorder=3, edgecolors="white", linewidths=0.5)
         ax.scatter([v.mean()], [y], marker="|", s=140, color=INK, zorder=4, linewidths=1.2)
+    # The two dense baselines, both at their own best learning rate: default init (dashed) and the
+    # two-stream layers' init variance (dotted). A legend in the empty left half; inline labels collided
+    # with the dual layout's points.
     if len(base):
-        ax.axvline(base.mean(), color="#eda100", linewidth=1.2, linestyle=(0, (4, 2)), zorder=2)
-        # Keep this inside the axes. Below the axes it lands on top of the x-axis label; every tying
-        # scores >= 0.7 so the region left of the dashed line is empty and free for it.
-        ax.annotate("real+NoPE d224\n(param-matched)", xy=(base.mean() - 0.03, 0.97),
-                    xycoords=("data", "axes fraction"), fontsize=6.2, color="#a87400",
-                    ha="right", va="top")
+        ax.axvline(base.mean(), color="#eda100", linewidth=1.2, linestyle=(0, (4, 2)), zorder=2,
+                   label="default init")
+    u224 = d_all[(d_all.cond == "real+none-unitinit") & (d_all.dim == 224) & d_all.converged]
+    if len(u224):
+        ulr = u224.groupby("lr").seq_acc.mean().idxmax()
+        ax.axvline(u224[u224.lr == ulr].seq_acc.mean(), color="#12876f", linewidth=1.3,
+                   linestyle=(0, (1, 1.2)), zorder=2, label="matched init")
+    if len(base) or len(u224):
+        ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.2), ncol=2, frameon=False, fontsize=6.0,
+                  labelcolor=INK2, handlelength=2.2, title="dense, width 224, each at its best lr",
+                  title_fontsize=6.0)
     ax.set_ylim(-0.6, len(algs) - 0.4)
     ax.set_yticks(range(len(algs) - 1, -1, -1))
     ax.set_yticklabels([lab for _, (lab, _) in algs], fontsize=6.8)
-    ax.set_xlim(-0.04, 1.04)
-    ax.set_xlabel(f"exact-match accuracy @ L={L}")
-    ax.set_title("weight tying (width and params fixed)", color=INK, fontweight="bold", fontsize=8)
+    ax.set_xlim(0.55, 1.0)
+    ax.set_xlabel(f"exact match at length {L}")
+    ax.set_title("two-stream layouts (width and params fixed)", color=INK, fontweight="bold", fontsize=8)
     _style_axis(ax)
     ax.grid(axis="x", color=GRID, linewidth=0.5)
     ax.grid(axis="y", visible=False)
@@ -193,14 +209,14 @@ def fig_mechanism(df, L: int = 24):
     # plotting unconverged runs would draw an optimization failure as a capability curve; and pooling
     # across learning rates would average a tuned baseline with an untuned one. A baseline is compared
     # at its best, not at the rate that happens to flatter the method.
-    rw = d[(d.cond == "real+none") & d.converged]
+    rw = d_all[(d_all.cond == "real+none") & d_all.converged]
     rw_all = rw  # converged runs only; used below to detect widths that blew up at the base lr
     per_lr = (rw.groupby(["dim", "lr"])
               .agg(acc=("seq_acc", "mean"), sd=("seq_acc", "std"), n=("seq_acc", "size"),
                    params=("params", "mean")).reset_index())
     g = (per_lr.sort_values("acc").groupby("dim", as_index=False).last().sort_values("params"))
     ax.errorbar(g.params / 1e6, g.acc, yerr=g.sd.fillna(0), color="#eda100", marker="o",
-                markersize=3.2, linewidth=1.4, capsize=2, label="real+NoPE")
+                markersize=3.2, linewidth=1.4, capsize=2)
     # Log x: the swept widths are spaced almost exactly 2x apart in parameters (1.54, 3.02, 6.16,
     # 12.06, 24.61 M), so a linear axis crushes d160 and d224 together and their labels overlap. The
     # claims in the text are ratios ("~4x the parameters") and a log axis is what makes those legible.
@@ -208,7 +224,7 @@ def fig_mechanism(df, L: int = 24):
     # Name each width on the axis rather than beside its point. Floating labels collided with the
     # error bars at the low end and with the complex reference line at the high end.
     ax.set_xticks(list(g.params / 1e6), minor=False)
-    ax.set_xticklabels([f"d{int(r.dim)}\n{r.params / 1e6:.1f}M" for r in g.itertuples()],
+    ax.set_xticklabels([f"width {int(r.dim)}\n{r.params / 1e6:.1f}M" for r in g.itertuples()],
                        fontsize=5.8)
     ax.set_xticks([], minor=True)
     ax.tick_params(axis="x", length=0)
@@ -217,27 +233,40 @@ def fig_mechanism(df, L: int = 24):
     # best-lr-per-width alone hides the failure the gate exists to catch. Mark the widest baseline at
     # the rate tuned for d160, where all five seeds diverged: that point is a training failure, and
     # scoring it as a capability limit is what would have manufactured support for our hypothesis.
-    base_lr = per_lr.lr.max()
-    for r in g.itertuples():
-        blown = rw_all[(rw_all.dim == r.dim) & (rw_all.lr == base_lr)]
-        tried = d[(d.cond == "real+none") & (d.dim == r.dim) & (d.lr == base_lr)]
-        if len(tried) and not len(blown):
-            ax.scatter([r.params / 1e6], [tried.seq_acc.mean()], marker="x", s=34,
-                       color="#c0392b", zorder=5, linewidths=1.4)
-            ax.annotate(f"all seeds diverged\nat lr {base_lr:.0e}", (r.params / 1e6, tried.seq_acc.mean()),
-                        fontsize=5.5, color="#c0392b", ha="right", va="bottom",
-                        xytext=(4, 7), textcoords="offset points")
+    # (The widest model diverged at the shared lr 2e-3; that is reported in the text, not drawn, so the
+    # figure shows only each width's best-tuned result.)
     c = d[(d.cond == "complex+none") & (d.dim == 160)]
     if len(c):
         ax.axhline(c.seq_acc.mean(), color="#2a78d6", linewidth=1.3, zorder=2)
         # Anchor left, not right: the right end of this line is exactly where d640 lands, and the
         # label was printing over its marker and error bar.
-        ax.text(g.params.min() / 1e6, c.seq_acc.mean() + 0.035, "complex+NoPE d160 (3.09M)",
+        ax.text(g.params.min() / 1e6, c.seq_acc.mean() + 0.035, "complex, 3.09M",
                 fontsize=6.2, color="#2a78d6", ha="left", va="bottom")
     ax.set_ylim(-0.02, 1.05)
-    ax.set_xlabel("real parameters (M)")
-    ax.set_ylabel(f"exact-match accuracy @ L={L}")
-    ax.set_title("real width scan", color=INK, fontweight="bold", fontsize=8)
+    ax.set_xlabel("dense model parameters (M)")
+    ax.set_ylabel(f"exact match at length {L}")
+    # Round-four control: the same scan with a ReLU MLP, which is what every two-stream model uses.
+    # Hollow markers, same hue: a variant of the baseline, not a new condition.
+    if len(u224):
+        ub = u224[u224.lr == ulr]
+        ax.errorbar([ub.params.mean() / 1e6 / 1.06], [ub.seq_acc.mean()], yerr=[ub.seq_acc.std()],
+                    color="#12876f", marker="v", markersize=4.0, linewidth=0, elinewidth=1.0, capsize=2,
+                    label="dense real, GELU, matched init")
+    rl = df[(df.task == "reverse") & (df.length == L) & (df.cond == "real+none-relu") & df.converged]
+    if len(rl):
+        gr = (rl.groupby(["dim", "lr"]).agg(acc=("seq_acc", "mean"), sd=("seq_acc", "std"),
+                                            params=("params", "mean")).reset_index()
+              .sort_values("acc").groupby("dim", as_index=False).last().sort_values("params"))
+        ax.errorbar(gr.params / 1e6 * 1.06, gr.acc, yerr=gr.sd.fillna(0), color="#eda100", marker="o",
+                    markersize=3.6, markerfacecolor="white", linewidth=0, elinewidth=1.0, capsize=2,
+                    label="dense real, ReLU, default init")
+        ax.plot([], [], color="#eda100", marker="o", markersize=3.2, linewidth=1.4, label="dense real, GELU, default init")
+        handles, labels = ax.get_legend_handles_labels()
+        order = ["dense real, GELU, default init", "dense real, GELU, matched init", "dense real, ReLU, default init"]
+        keep = [labels.index(l) for l in order if l in labels]
+        ax.legend([handles[i] for i in keep], [labels[i] for i in keep], loc="lower right",
+                  frameon=False, fontsize=6.2, labelcolor=INK2)
+    ax.set_title("dense real models, by width", color=INK, fontweight="bold", fontsize=8)
     _style_axis(ax)
     fig.tight_layout()
     return fig
@@ -350,10 +379,10 @@ def fig_probe_depth(metrics_path: Path, L: int = 24):
             color, style = ("#eda100" if "d160" in label else "#b06a00"), (0, (3.4, 1.5))
         ax.plot(range(len(r2)), r2, color=color, linewidth=1.3, marker="o", markersize=2.6,
                 alpha=0.85, linestyle=style)
-    ax.plot([], [], color="#2a78d6", linewidth=1.3, label="complex+NoPE")
+    ax.plot([], [], color="#2a78d6", linewidth=1.3, label="complex")
     ax.plot([], [], color="#d1495b", linewidth=1.3, linestyle=(0, (1, 1.5)), label="block-diagonal")
-    ax.plot([], [], color="#eda100", linewidth=1.3, linestyle=(0, (3.4, 1.5)), label="real+NoPE d160")
-    ax.plot([], [], color="#b06a00", linewidth=1.3, linestyle=(0, (3.4, 1.5)), label="real+NoPE d224")
+    ax.plot([], [], color="#eda100", linewidth=1.3, linestyle=(0, (3.4, 1.5)), label="dense real, width 160")
+    ax.plot([], [], color="#b06a00", linewidth=1.3, linestyle=(0, (3.4, 1.5)), label="dense real, width 224")
     ax.set_ylim(-0.03, 1.05)
     ax.set_xticks(range(n_blocks))
     ax.set_xlabel("residual stream at block input")
@@ -379,15 +408,20 @@ def fig_clock_segments(metrics_path: Path, min_r2: float = 0.75):
         return None
     import json
     m = json.loads(metrics_path.read_text())
-    style = {"complex": ("#2a78d6", "-", "complex+NoPE"),
+    # the tuned dense baseline (lr 2.5e-4) was probed separately; draw it with the rest
+    for extra in ("clock_metrics_tuned.json", "clock_metrics_unit.json"):
+        if (metrics_path.parent / extra).exists():
+            m.update(json.loads((metrics_path.parent / extra).read_text()))
+    style = {"complex": ("#2a78d6", "-", "complex"),
              "diag": ("#d1495b", (0, (1, 1.5)), "block-diagonal"),
-             "d160": ("#eda100", (0, (3.4, 1.5)), "real+NoPE d160"),
-             "d224": ("#b06a00", (0, (3.4, 1.5)), "real+NoPE d224")}
+             "unit": ("#12876f", (0, (5, 1.2, 1, 1.2)), "dense 224, matched init"),
+             "tuned": ("#b06a00", (0, (3.4, 1.5)), "dense 224, default init, best lr"),
+             "shared": ("#f2c66d", (0, (1.2, 1.2)), "dense 160/224, shared lr")}
 
     def kind(name, cfg):
         if cfg["field"] == "complex":
             return "diag" if cfg.get("algebra") == "diag" else "complex"
-        return "d160" if cfg["dim"] == 160 else "d224"
+        return "unit" if "unit" in name else "tuned" if "lr25e4" in name else "shared"
 
     fig, (axl, axr) = plt.subplots(1, 2, figsize=(7.0, 2.6))
     for name, rec in m.items():
@@ -395,36 +429,56 @@ def fig_clock_segments(metrics_path: Path, min_r2: float = 0.75):
             continue
         color, ls, _ = style[kind(name, rec["config"])]
         seg = rec["segments"]
-        ang = seg["input_angle_at_max_len"]
-        axl.plot(range(len(ang)), ang, color=color, linestyle=ls, linewidth=1.0, alpha=0.75)
-        xs, ys = [], []
-        for L, row in sorted(seg["per_length"].items(), key=lambda kv: int(kv[0])):
-            if row["answer_fixed"]["r2"] >= min_r2:
-                xs.append(int(L)); ys.append(row["answer_fixed"]["sweep_rad"])
-        if len(xs) >= 2:
-            axr.plot(xs, ys, color=color, linestyle=ls, linewidth=1.0, alpha=0.75, marker="o",
-                     markersize=2.4)
+        # Each model has its own plane, so absolute angles are not comparable across models; plot
+        # the fraction of the angle reached by the last position, which is what the text quotes.
+        ang = np.asarray(seg["input_angle_at_max_len"])
+        axl.plot(range(len(ang)), ang / ang[-1], color=color, linestyle=ls, linewidth=1.0, alpha=0.75)
+        pts = sorted(seg["per_length"].items(), key=lambda kv: int(kv[0]))
+        xs = [int(L) for L, _ in pts]
+        ys = [row["answer_fixed"]["sweep_rad"] for _, row in pts]
+        ok = [row["answer_fixed"]["r2"] >= min_r2 for _, row in pts]
+        # connect only the points where the angle is a straight line; a line through a nominal angle
+        # would draw a trend that is not there
+        gx = [x for x, k in zip(xs, ok) if k]
+        if len(gx) >= 2:
+            axr.plot(gx, [y for y, k in zip(ys, ok) if k], color=color, linestyle=ls, linewidth=0.9,
+                     alpha=0.65)
+        # filled: the answer-side angle is a straight line (R^2 >= min_r2); hollow: it is not, so its
+        # "total angle" is only nominal. Drawn rather than dropped, so a gap is never missing data.
+        axr.scatter([x for x, k in zip(xs, ok) if k], [y for y, k in zip(ys, ok) if k], s=7,
+                    color=color, zorder=3, alpha=0.85)
+        axr.scatter([x for x, k in zip(xs, ok) if not k], [y for y, k in zip(ys, ok) if not k], s=9,
+                    facecolors="white", edgecolors=color, linewidths=0.8, zorder=3, alpha=0.85)
+    # The counterfactual the right panel's title refers to: a clock that turns a fixed angle per answer
+    # token covers a total angle proportional to the length. Anchored at the complex models' mean at 16.
+    c16 = [r["segments"]["per_length"]["16"]["answer_fixed"]["sweep_rad"] for n, r in m.items()
+           if kind(n, r["config"]) == "complex"]
+    if c16:
+        Ls = np.array([16, 24, 32, 48, 64])
+        axr.plot(Ls, np.mean(c16) * Ls / 16, color=BASE, linestyle=(0, (4, 2)), linewidth=1.0, zorder=1)
     train_max = 16
     axl.axvspan(0, train_max - 1, color=GRID, alpha=0.6, linewidth=0)
-    axl.text(train_max / 2, 0.97, "trained\npositions", ha="center", va="top", fontsize=6.5,
+    axl.text(train_max / 2, 0.06, "trained\npositions", ha="center", va="bottom", fontsize=6.5,
              color=INK2, transform=axl.get_xaxis_transform())
-    axl.set_xlabel("input position $m$ (evaluation length 64)")
-    axl.set_ylabel("clock angle from $m=0$ (rad)")
-    axl.set_title("input segment: saturating", color=INK, fontweight="bold", fontsize=8)
+    axl.set_xlabel("input position $m$ (test length 64)")
+    axl.set_ylabel("angle / angle at position 63")
+    axl.set_title("input: the clock flattens past training length", color=INK, fontweight="bold", fontsize=8)
     axr.set_xscale("log", base=2)
     axr.set_xticks([16, 24, 32, 48, 64]); axr.set_xticklabels(["16", "24", "32", "48", "64"])
     axr.minorticks_off()
-    axr.set_ylim(0, None)
-    axr.set_xlabel("evaluation length")
-    axr.set_ylabel("answer-segment sweep (rad)")
-    axr.set_title("answer segment: fractional", color=INK, fontweight="bold", fontsize=8)
+    axr.set_ylim(0, 7)
+    axr.set_xlabel("test length")
+    axr.set_ylabel("total angle over the answer (rad)")
+    axr.set_title("answer: no fixed angle per token", color=INK, fontweight="bold", fontsize=8)
     for ax in (axl, axr):
         _style_axis(ax)
-    for key in ("complex", "diag", "d160", "d224"):
+    for key in ("complex", "diag", "unit", "tuned", "shared"):
         color, ls, label = style[key]
         axr.plot([], [], color=color, linestyle=ls, linewidth=1.2, label=label)
-    axr.legend(frameon=False, fontsize=6.2, loc="center right", bbox_to_anchor=(1.0, 0.56),
-               labelcolor=INK2, handlelength=3.4)
+    axr.plot([], [], color=BASE, linestyle=(0, (4, 2)), linewidth=1.0, label="fixed angle per token")
+    handles, labels = axr.get_legend_handles_labels()
+    fig.legend(handles, labels, frameon=False, fontsize=6.4, loc="lower center", ncol=3,
+               bbox_to_anchor=(0.5, -0.14), labelcolor=INK2, handlelength=3.4)
     fig.tight_layout()
     return fig
 
@@ -532,21 +586,107 @@ def fig_fraction_code(results_dir: str = "results", lengths=(16, 24)):
     return fig
 
 
+def fig_clock_reliance(results_dir, L: int = 24):
+    """Clock reliance against length generalization, one point per checkpoint.
+
+    Reliance = per-token accuracy at the training length after removing every positional direction
+    except the clock, minus the accuracy after removing the clock (experiments.clock_causal). High means
+    the model's positional information lives in the clock plane. y is the checkpoint's own exact match
+    at length L.
+    """
+    import json
+    root = Path(results_dir)
+    paths = [root / "_figs/clock/clock_metrics_v2.json", root / "_figs/clock/clock_metrics_tuned.json"]
+    if not all(p.exists() for p in paths):
+        return None
+    if (root / "_figs/clock/clock_metrics_unit.json").exists():
+        paths.append(root / "_figs/clock/clock_metrics_unit.json")
+    groups = {
+        "complex": ("complex", "#2a78d6", "o"),
+        "diag": ("block-diagonal", "#d1495b", "s"),
+        "unit": ("dense 224, matched init", "#12876f", "v"),
+        "tuned": ("dense 224, default init, best lr", "#b06a00", "D"),
+        "shared": ("dense 160/224, shared lr", "#eda100", "^"),
+    }
+    pts = {k: ([], []) for k in groups}
+    for path in paths:
+        for name, rec in json.loads(path.read_text()).items():
+            a = rec["ablation"]["16"]
+            x = a["remove_control_energy"]["token_acc"] - a["remove_clock"]["token_acc"]
+            y = json.loads((root / name / "result.json").read_text())["evals"][str(L)]["seq_acc"]
+            k = ("diag" if "diag" in name else "complex" if "complex" in name
+                 else "unit" if "unit" in name else "tuned" if "lr25e4" in name else "shared")
+            pts[k][0].append(x); pts[k][1].append(y)
+    fig, ax = plt.subplots(figsize=(4.2, 3.0))
+    for k, (label, color, marker) in groups.items():
+        xs, ys = pts[k]
+        hollow = k == "shared"
+        ax.scatter(xs, ys, s=26, marker=marker, color=color if not hollow else "white",
+                   edgecolors=color, linewidths=1.0, label=label, zorder=3)
+    ax.axvline(0, color=BASE, linewidth=0.8, zorder=1)
+    ax.set_xlabel("clock reliance: accuracy after subtracting all other\npositional directions $-$ accuracy after subtracting the clock plane")
+    ax.set_ylabel(f"exact match at length {L}")
+    ax.set_xlim(-0.3, 0.9); ax.set_ylim(0.1, 1.0)
+    ax.legend(frameon=False, fontsize=6.4, loc="lower right", labelcolor=INK2)
+    _style_axis(ax)
+    ax.grid(axis="x", color=GRID, linewidth=0.5)
+    fig.tight_layout()
+    return fig
+
+
+def fig_lr(df, L: int = 24):
+    """Exact match on reverse against learning rate: the confound in one picture.
+
+    The default-initialized dense baseline collapses at the rates the complex model prefers; the same
+    dense model initialized at the two-stream layers' variance (real_init=unit) does not.
+    """
+    d = df[(df.task == "reverse") & (df.length == L) & (df.real_act == "gelu")]
+    series = [("complex+none", 160, "complex", "#2a78d6", "o", "-"),
+              ("complex+none-diag", 160, "block-diagonal", "#d1495b", "s", (0, (1, 1.5))),
+              ("real+none-unitinit", 224, "dense 224, matched init", "#12876f", "v", (0, (5, 1.2, 1, 1.2))),
+              ("real+none", 224, "dense 224, default init", "#eda100", "D", (0, (3.4, 1.5)))]
+    fig, ax = plt.subplots(figsize=(4.4, 3.0))
+    for cond, dim, label, color, marker, ls in series:
+        g = (d[(d.cond == cond) & (d.dim == dim)].groupby("lr").seq_acc
+             .agg(["mean", "std"]).reset_index().sort_values("lr"))
+        if not len(g):
+            continue
+        ax.errorbar(g["lr"], g["mean"], yerr=g["std"].fillna(0), color=color, marker=marker,
+                    markersize=3.6, linewidth=1.3, linestyle=ls, capsize=2, label=label)
+    ax.set_xscale("log", base=2)
+    ticks = [1.25e-4, 2.5e-4, 5e-4, 1e-3, 2e-3, 4e-3]
+    ax.set_xticks(ticks)
+    ax.set_xticklabels(["1.25e-4", "2.5e-4", "5e-4", "1e-3", "2e-3", "4e-3"], fontsize=6.4)
+    ax.minorticks_off()
+    ax.set_ylim(0.2, 1.0)
+    ax.set_xlabel("learning rate")
+    ax.set_ylabel(f"exact match at length {L}")
+    ax.legend(frameon=False, fontsize=6.4, loc="lower left", labelcolor=INK2)
+    _style_axis(ax)
+    fig.tight_layout()
+    return fig
+
+
 def main(results_dir: str = "results", out_dir: str = "paper/figs") -> None:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     df = load_results(results_dir)
     df = df[df.tag.str.startswith("unity_")]
+    # Every figure except the width scan uses the canonical cohort: lr 2e-3, GELU real models, which
+    # is what the tables report. Pooling the lr grid in silently moved complex+NoPE from 0.86 to 0.84.
+    canon = df[(df.lr == CANONICAL_LR) & (df.real_act == "gelu") & (df.real_init == "torch")]
     figs = [
-        ("fig_acc_vs_length", fig_acc_vs_length(df)),
-        ("fig_per_seed", fig_per_seed(df)),
+        ("fig_acc_vs_length", fig_acc_vs_length(canon)),
+        ("fig_per_seed", fig_per_seed(canon)),
         ("fig_mechanism", fig_mechanism(df)),
-        ("fig_offset_law", fig_offset_law(df)),
-        ("fig_needle_long", fig_needle_long(df)),
+        ("fig_lr", fig_lr(df)),
+        ("fig_offset_law", fig_offset_law(canon)),
+        ("fig_needle_long", fig_needle_long(canon)),
         ("fig_probe_depth", fig_probe_depth(Path(results_dir) / "_figs/act/activation_metrics.json")),
         ("fig_fraction_code", fig_fraction_code(results_dir)),
+        ("fig_clock_reliance", fig_clock_reliance(results_dir)),
         ("fig_clock_segments",
-         fig_clock_segments(Path(results_dir) / "_figs/clock/clock_metrics_10k.json")),
+         fig_clock_segments(Path(results_dir) / "_figs/clock/clock_metrics_v2.json")),
     ]
     for name, fig in figs:
         if fig is None:

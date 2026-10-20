@@ -37,6 +37,8 @@ class TrainConfig:
     n_heads: int = 4
     mlp_ratio: float = 4.0
     complex_act: str = "crelu"       # crelu | modrelu
+    real_act: str = "gelu"           # gelu | relu (real models only)
+    real_init: str = "torch"         # torch | unit (real models only; see ModelConfig)
     learn_imag: bool = False
     algebra: str = "complex"         # complex only: complex | split | dual | diag
     max_T: int = 256
@@ -108,7 +110,7 @@ def run(cfg: TrainConfig) -> dict:
             vocab_size=task.vocab_size, dim=cfg.dim, n_layers=cfg.n_layers, n_heads=cfg.n_heads,
             mlp_ratio=cfg.mlp_ratio, field=cfg.field, pe=cfg.pe, max_T=cfg.max_T,
             rope_base=cfg.rope_base, learn_imag=cfg.learn_imag, complex_act=cfg.complex_act,
-            algebra=cfg.algebra,
+            algebra=cfg.algebra, real_act=cfg.real_act, real_init=cfg.real_init,
         )
     ).to(dev)
 

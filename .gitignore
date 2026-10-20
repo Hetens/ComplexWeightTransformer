@@ -41,6 +41,18 @@ results/_figs/act/*
 results/_figs/clock/*
 !results/_figs/clock/clock_metrics.json
 !results/_figs/clock/clock_metrics_10k.json
+# round four: held-out planes and the all-other-directions control (v2), the tuned dense baseline
+# (tuned), and the full-space squeeze metrics over all 25 checkpoints (v3)
+!results/_figs/clock/clock_metrics_v2.json
+!results/_figs/clock/clock_metrics_tuned.json
+!results/_figs/clock/clock_metrics_v3.json
+!results/_figs/clock/clock_metrics_unit.json
+!results/_figs/act_clock/
+results/_figs/act_clock/*
+!results/_figs/act_clock/activation_metrics.json
+!results/_figs/act_unit/
+results/_figs/act_unit/*
+!results/_figs/act_unit/activation_metrics.json
 # the d64 (2-layer) and d128 (4-layer) probe runs: same rule as unity_*, metrics tracked and
 # checkpoints ignored. These two scales were reported as unreproducible in an earlier draft; the
 # runs were recovered, so all three probe scales now regenerate from the committed files.
@@ -58,6 +70,10 @@ results/clock_*/*
 !results/long_*/
 results/long_*/*
 !results/long_*/result.json
+# round five (scripts/unity_round5.sh): the confirmatory replication on new seeds
+!results/conf_*/
+results/conf_*/*
+!results/conf_*/result.json
 experiments/data/cache/
 *.pt
 *.ckpt

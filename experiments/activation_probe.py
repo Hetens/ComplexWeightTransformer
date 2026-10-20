@@ -94,6 +94,9 @@ class ProbeConfig:
     n_null: int = 200                     # shuffled-position resamples
     seed: int = 0
     device: str = "cpu"
+    # Optional: probe every run directory matching these globs (label = directory name) instead of
+    # DEFAULT_RUNS, e.g. --match "clock_reverse_*" for the five-seed checkpoints of every group.
+    match: tuple[str, ...] = ()
 
 
 # --------------------------------------------------------------------------- residual-stream capture
@@ -273,13 +276,13 @@ def offset_staircase(model: TransformerLM, X: torch.Tensor, L: int, task_name: s
     n_ans = min(T - L, L)                      # answer queries present at this length
     js = np.arange(n_ans)
     want = np.array([required(int(j)) for j in js], dtype=float)
-    mask = torch.triu(torch.ones(T, T, dtype=torch.bool), diagonal=1)
+    mask = torch.triu(torch.ones(T, T, dtype=torch.bool, device=X.device), diagonal=1)
 
     src_idx = torch.tensor((L + js) + want, dtype=torch.long)   # required source position per answer j
     per_head = []
     for li, (blk, h) in enumerate(zip(model.blocks, streams)):
         logits = blk.attn.attn_logits(blk.n1(h))           # (B, H, T, T), pre-mask pre-softmax
-        w = F.softmax(logits.masked_fill(mask, float("-inf")), dim=-1).mean(dim=0)  # (H, T, T)
+        w = F.softmax(logits.masked_fill(mask, float("-inf")), dim=-1).mean(dim=0).cpu()  # (H, T, T)
         for hd in range(w.shape[0]):
             rows = w[hd, L:L + n_ans, :]                   # (n_ans, T)
             peak = rows.argmax(dim=-1).cpu().numpy().astype(float)
@@ -365,7 +368,12 @@ def main(cfg: ProbeConfig) -> None:
     root = Path(cfg.results_dir)
 
     metrics: dict[str, dict] = {}
-    for tag, label in DEFAULT_RUNS:
+    runs = DEFAULT_RUNS
+    if cfg.match:
+        import glob
+        runs = [(Path(d).name, Path(d).name)
+                for d in sorted({d for pat in cfg.match for d in glob.glob(str(root / pat))})]
+    for tag, label in runs:
         run = load_run(root / tag, label) if (root / tag / "result.json").exists() else None
         if run is None or not run.trained:
             print(f"[skip] {tag}: no checkpoint")

@@ -34,6 +34,8 @@ def load_results(results_dir: str = "results") -> pd.DataFrame:
             task=c["task"], seed=c["seed"], learn_imag=bool(c.get("learn_imag", False)),
             algebra=str(c.get("algebra", "complex")),  # pre-algebra runs predate the field
             lr=c.get("lr", float("nan")),
+            real_act=str(c.get("real_act") or "gelu"),  # runs before round four are all GELU
+            real_init=str(c.get("real_init") or "torch"),
             params=d["real_params"], final_loss=d["final_loss"],
             # In-distribution convergence gate. Length generalization is only interpretable for a
             # model that actually learned the task at the trained length; averaging a diverged run
@@ -53,6 +55,11 @@ def load_results(results_dir: str = "results") -> pd.DataFrame:
         # likewise the weight-tying algebra: split/dual/diag are separate conditions, not complex
         alg = (df["field"] == "complex") & (df["algebra"] != "complex")
         df.loc[alg, "cond"] += "-" + df.loc[alg, "algebra"]
+        # and the real MLP activation: the committed real runs are GELU, the round-four control ReLU
+        relu = (df["field"] == "real") & (df["real_act"] == "relu")
+        df.loc[relu, "cond"] += "-relu"
+        unit = (df["field"] == "real") & (df["real_init"] == "unit")
+        df.loc[unit, "cond"] += "-unitinit"
     return df
 
 

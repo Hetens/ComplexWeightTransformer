@@ -35,17 +35,25 @@ class ModelConfig:
     learn_imag: bool = False   # complex only: learn the imaginary part of token embeddings
     complex_act: str = "crelu"  # crelu | modrelu  (CReLU trains far better; modReLU is near-linear post-RMSNorm)
     algebra: str = "complex"   # complex only: complex | split | dual | diag (see complexnn.layers.ALGEBRAS)
+    real_act: str = "gelu"     # real only: gelu | relu. relu matches the tied models' CReLU (a ReLU per stream)
+    # real only: torch | unit. torch keeps nn.Linear's default U(+-1/sqrt(fan_in)), i.e. weight variance
+    # 1/(3 fan_in). unit draws N(0, 1/fan_in) for every linear layer inside the blocks, the same per-weight
+    # variance the complex layers use (complexnn.layers.complex_kaiming_ with gain 1), so the two
+    # families start at the same activation scale.
+    real_init: str = "torch"
 
 
 # ----------------------------------------------------------------- real stack
 class _RealMLP(nn.Module):
-    def __init__(self, dim, hidden):
+    def __init__(self, dim, hidden, act="gelu"):
         super().__init__()
+        assert act in {"gelu", "relu"}, f"real_act must be gelu|relu, got {act!r}"
         self.fc1 = nn.Linear(dim, hidden, bias=False)
         self.fc2 = nn.Linear(hidden, dim, bias=False)
+        self.act = F.relu if act == "relu" else F.gelu
 
     def forward(self, x):
-        return self.fc2(F.gelu(self.fc1(x)))
+        return self.fc2(self.act(self.fc1(x)))
 
 
 class _RealBlock(nn.Module):
@@ -54,7 +62,7 @@ class _RealBlock(nn.Module):
         self.n1 = nn.RMSNorm(cfg.dim)
         self.attn = RealSelfAttention(cfg.dim, cfg.n_heads, cfg.causal, cfg.pe, cfg.max_T, cfg.rope_base)
         self.n2 = nn.RMSNorm(cfg.dim)
-        self.mlp = _RealMLP(cfg.dim, int(cfg.dim * cfg.mlp_ratio))
+        self.mlp = _RealMLP(cfg.dim, int(cfg.dim * cfg.mlp_ratio), cfg.real_act)
 
     def forward(self, x):
         x = x + self.attn(self.n1(x))
@@ -105,6 +113,12 @@ class TransformerLM(nn.Module):
             self.blocks = nn.ModuleList(_RealBlock(cfg) for _ in range(cfg.n_layers))
             self.norm_f = nn.RMSNorm(cfg.dim)
             self.head = nn.Linear(cfg.dim, cfg.vocab_size, bias=False)
+            assert cfg.real_init in {"torch", "unit"}, f"real_init must be torch|unit, got {cfg.real_init!r}"
+            if cfg.real_init == "unit":
+                with torch.no_grad():
+                    for m in self.blocks.modules():
+                        if isinstance(m, nn.Linear):
+                            m.weight.normal_(0.0, m.in_features ** -0.5)
         else:
             self.blocks = nn.ModuleList(_ComplexBlock(cfg) for _ in range(cfg.n_layers))
             self.norm_f = ComplexRMSNorm(cfg.dim)

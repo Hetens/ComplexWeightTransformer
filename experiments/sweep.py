@@ -43,6 +43,12 @@ class SweepConfig:
     lr_real: float = 2e-3
     lr_complex: float = 2e-3          # matches the rigorous local sweep (was 3e-3 in the d64 smoke sweep)
     complex_act: str = "crelu"
+    # Activation of the real models' MLP. The committed sweep used GELU while every complex/tied model
+    # uses CReLU (a ReLU per stream); relu removes that difference from the real-vs-tied comparison.
+    real_act: str = "gelu"
+    # Initialization of the real models' linear layers: torch (committed runs) or unit, which matches the
+    # complex layers' per-weight variance 1/fan_in (see complexnn.models.ModelConfig.real_init).
+    real_init: str = "torch"
     save_model: bool = True           # dump model.pt for the phase-spectrum probe (experiments.phase_probe)
     eval_batch: int = 256             # lower for long-context evals: attention is O(batch * T^2)
     device: str = "auto"
@@ -120,7 +126,7 @@ def main(cfg: SweepConfig):
     base = TrainConfig(
         n_layers=cfg.n_layers, train_min=cfg.train_min, train_max=cfg.train_max,
         eval_lengths=cfg.eval_lengths, max_T=cfg.max_T, steps=cfg.steps, warmup=cfg.warmup,
-        complex_act=cfg.complex_act, save_model=cfg.save_model, eval_batch=cfg.eval_batch,
+        complex_act=cfg.complex_act, real_act=cfg.real_act, real_init=cfg.real_init, save_model=cfg.save_model, eval_batch=cfg.eval_batch,
         device=cfg.device, out_dir=cfg.out_dir,
         wandb=cfg.wandb, wandb_project=cfg.wandb_project, wandb_entity=cfg.wandb_entity,
         wandb_group=group, wandb_mode=cfg.wandb_mode,

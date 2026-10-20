@@ -112,6 +112,10 @@ def _model_config(c: dict, task: TaskConfig) -> ModelConfig:
         vocab_size=task.vocab_size, dim=c["dim"], n_layers=c["n_layers"], n_heads=c["n_heads"],
         mlp_ratio=c["mlp_ratio"], field=c["field"], pe=c["pe"], max_T=c["max_T"],
         rope_base=c["rope_base"], learn_imag=c["learn_imag"], complex_act=c["complex_act"],
+        real_act=c.get("real_act") or "gelu", real_init=c.get("real_init") or "torch",
+        # without this a block-diagonal (or split/dual) checkpoint loads into a complex model: the A, B
+        # shapes match, so load_state_dict succeeds and the probe silently measures the wrong network
+        algebra=c.get("algebra") or "complex",
     )
 
 

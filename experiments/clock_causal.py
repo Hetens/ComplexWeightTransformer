@@ -47,7 +47,7 @@ class ClockConfig:
     results_dir: str = "results"
     match: tuple[str, ...] = ("clock_reverse_*", "long_reverse_*")
     out: str = "results/_figs/clock/clock_metrics.json"
-    abl_lengths: tuple[int, ...] = (16, 24)
+    abl_lengths: tuple[int, ...] = (16, 24, 32)
     seg_lengths: tuple[int, ...] = (16, 24, 32, 48, 64)
     prof_lengths: tuple[int, ...] = (24, 32)
     n_seqs: int = 1024
@@ -65,7 +65,7 @@ def load_model(run_dir: Path, device: str) -> tuple[TransformerLM, TaskConfig, d
     model = TransformerLM(ModelConfig(
         vocab_size=task.vocab_size, dim=c["dim"], n_layers=c["n_layers"], n_heads=c["n_heads"],
         mlp_ratio=c["mlp_ratio"], field=c["field"], pe=c["pe"], max_T=c["max_T"],
-        rope_base=c["rope_base"], learn_imag=c["learn_imag"], complex_act=c["complex_act"],
+        rope_base=c["rope_base"], learn_imag=c["learn_imag"], complex_act=c["complex_act"], real_act=c.get("real_act") or "gelu", real_init=c.get("real_init") or "torch",
         algebra=c.get("algebra") or "complex",
     ))
     model.load_state_dict(torch.load(run_dir / "model.pt", map_location="cpu"))
@@ -137,35 +137,66 @@ def _score(model, X, Y, M, L, edits) -> dict:
             "copy_match": round((ans == inp).float().mean().item(), 4)}
 
 
+def _energy_basis(H: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """(mu, all right singular vectors as columns, squared singular values) of the rows of H."""
+    mu = H.mean(0)
+    _, S, Vt = torch.linalg.svd(H - mu, full_matrices=False)
+    return mu, Vt.T, S**2
+
+
 def ablation(model, task, L: int, n: int, device) -> dict:
-    g = torch.Generator().manual_seed(1)
-    X, Y, M = make_batch(task, n, L, L, device=device, generator=g)
-    means = block_means(model, X)
+    """Plane ablations at length L. The position means and their planes are fitted on one set of
+    sequences and the edited model is scored on a disjoint set, so the edit is not tuned to the data
+    it is scored on.
+
+    Three planes are removed, each from every block input after the first:
+      clock          PCs 1-2 of the position means
+      control        PCs 3-4: same rank, but by construction less positional variance
+      control_energy PCs 3..k, the fewest components after the clock whose positional variance
+                     reaches the clock plane's. Same removed energy, higher rank. If the clock edit
+                     still hurts more, the damage is about *which* directions, not how much is removed.
+                     When the clock plane holds more than half the positional variance (true at every
+                     block of every round-three checkpoint: 80-98%), no such k exists and this becomes
+                     "all positional directions except the clock", PCs 3 onward.
+    `energy` reports each plane's share of the positional-mean variance per block.
+    """
+    gf, gs = torch.Generator().manual_seed(11), torch.Generator().manual_seed(1)
+    Xf, _, _ = make_batch(task, n, L, L, device=device, generator=gf)
+    X, Y, M = make_batch(task, n, L, L, device=device, generator=gs)
+    fit = block_means(model, Xf)
     blocks = range(1, len(model.blocks))   # block 0's input is the embedding: no position yet
 
+    bases, energy = {}, {}
+    for b in blocks:
+        mu, V, E = _energy_basis(fit[b])
+        tot = float(E.sum())
+        target = float(E[:2].sum())
+        k = 2
+        while k < len(E) and float(E[2:k].sum()) < target:
+            k += 1
+        bases[b] = {"mu": mu, "clock": V[:, :2], "control": V[:, 2:4], "control_energy": V[:, 2:k]}
+        energy[str(b)] = {"clock": round(target / tot, 4), "control": round(float(E[2:4].sum()) / tot, 4),
+                          "control_energy": round(float(E[2:k].sum()) / tot, 4),
+                          "control_energy_rank": k - 2}
+
     def remove(b, which):
-        H = means[b]
-        mu, clock, ctrl = _plane(H)
-        B = clock if which == "clock" else ctrl
-        proj = (H - mu) @ B @ B.T
+        B = bases[b][which]
+        proj = (fit[b] - bases[b]["mu"]) @ B @ B.T
         return lambda x: x - proj[None]
 
     def mirror(b, which):
-        H = means[b]
-        _, clock, ctrl = _plane(H)
-        B = clock if which == "clock" else ctrl
+        H, B = fit[b], bases[b][which]
         idx = torch.arange(H.shape[0], device=H.device)
         idx[:L] = torch.arange(L - 1, -1, -1, device=H.device)
         delta = (H[idx] - H) @ B @ B.T
         return lambda x: x + delta[None]
 
-    return {
-        "baseline": _score(model, X, Y, M, L, {}),
-        "remove_clock": _score(model, X, Y, M, L, {b: remove(b, "clock") for b in blocks}),
-        "remove_control": _score(model, X, Y, M, L, {b: remove(b, "control") for b in blocks}),
-        "mirror_clock": _score(model, X, Y, M, L, {b: mirror(b, "clock") for b in blocks}),
-        "mirror_control": _score(model, X, Y, M, L, {b: mirror(b, "control") for b in blocks}),
-    }
+    out = {"baseline": _score(model, X, Y, M, L, {}), "energy": energy}
+    for which in ("clock", "control", "control_energy"):
+        out[f"remove_{which}"] = _score(model, X, Y, M, L, {b: remove(b, which) for b in blocks})
+    for which in ("clock", "control"):
+        out[f"mirror_{which}"] = _score(model, X, Y, M, L, {b: mirror(b, which) for b in blocks})
+    return out
 
 
 # --------------------------------------------------------------------------- 2. segments
@@ -207,6 +238,16 @@ def segments(model, task, lengths, n: int, device) -> dict:
     ang = np.unwrap(np.arctan2(P[:, 1], P[:, 0]))
     ang = np.abs(ang - ang[0])
     out["input_angle_at_max_len"] = [round(float(a), 3) for a in ang]
+    # The angle lives in one plane, so a flat angle beyond training could hide movement in other
+    # directions. Measure the squeeze in the full hidden space instead: the mean distance between the
+    # position averages of consecutive input positions, inside the trained range (steps ending at 1..15)
+    # and beyond it (16..Lmax-1), and how much of the beyond-range variation the fixed plane captures.
+    Hin = H[Lmax][:Lmax]
+    step = (Hin[1:] - Hin[:-1]).norm(dim=1)
+    beyond = Hin[16:] - Hin[16:].mean(0)
+    out["step_norm_trained"] = round(float(step[:15].mean()), 4)
+    out["step_norm_beyond"] = round(float(step[15:].mean()), 4)
+    out["plane_share_beyond"] = round(float(((beyond @ B0) ** 2).sum() / (beyond ** 2).sum()), 4)
     return out
 
 
@@ -240,7 +281,8 @@ def main(cfg: ClockConfig) -> None:
         a = rec["ablation"][str(cfg.abl_lengths[0])]
         s = rec["segments"]["per_length"]
         print(f"  {name:48s} tok base/clock/ctrl {a['baseline']['token_acc']:.2f}/"
-              f"{a['remove_clock']['token_acc']:.2f}/{a['remove_control']['token_acc']:.2f}  "
+              f"{a['remove_clock']['token_acc']:.2f}/{a['remove_control']['token_acc']:.2f}/"
+              f"{a['remove_control_energy']['token_acc']:.2f}  "
               f"input R2 {s[str(min(cfg.seg_lengths))]['input_fixed']['r2']:.2f}->"
               f"{s[str(max(cfg.seg_lengths))]['input_fixed']['r2']:.2f}  answer R2 "
               f"{s[str(min(cfg.seg_lengths))]['answer_fixed']['r2']:.2f}->"
