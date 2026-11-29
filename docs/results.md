@@ -1,6 +1,12 @@
 # Results & running log
 
-**TL;DR (current, 2026-10-20, after round four).** The mechanism is falsified: trained complex QK weights
+**Update (2026-11-29, rounds six and seven; details at the end of this file).** Re-spacing the input clock
+at one block at inference lifts every reverse model type to 0.92-0.94 at length 24 (30/30 checkpoints);
+a block-diagonal layer matches CRoPE in 40M-parameter LMs; the init-scale x lr grid shows that the relative
+update size lr/sqrt(c) alone does not explain the learning-rate and initialization effects; block-diagonal
+falls to 0.70 at 30k steps at its (untuned) 10k-step rate while complex reaches 0.88.
+
+**TL;DR (2026-10-20, after round four).** The mechanism is falsified: trained complex QK weights
 show no RoPE-like phase structure (99 uniformity tests, one at p < 0.05). The one behavioural effect, on
 reverse at 1.5x the training length (complex+NoPE 0.856 ± 0.018 vs 0.407 ± 0.085 for the parameter-matched
 real baseline, both at lr 2e-3), is **mostly the baseline's training setup**. The real baseline at its own
@@ -750,3 +756,61 @@ This is the current verdict. It supersedes the round-one section above wherever 
 **Scope, stated plainly.** One task out of six. Synthetic data, 5-layer models, 3M to 25M parameters.
 The claim is about parameter efficiency of a weight-sharing pattern, not about complex numbers, and
 not about transformers at scale.
+
+---
+
+## Rounds six and seven (2026-10-25 to 2026-11-29): clock steering, CRoPE audit, init x lr grid
+
+Asked for after the council's impact review (novelty and significance about 4/10, "a cautionary tale with
+no mechanism"). All numbers: `scripts/paper_stats.py` sections 10-11 and `scripts/grid_stats.py`.
+
+**C. Clock steering (`experiments/clock_steer.py`, `results/_figs/clock/clock_steer.json`).** On the 30
+saved 10k-step reverse checkpoints, at the input of the second block, the position means of the input
+positions are moved inside the clock plane (top-2 PCs of the trained input positions 0-15) to targets,
+and the model is re-scored on 512 new sequences. Interpolation spaces a length-L input's positions evenly
+along the trained arc, `c(m * 15 / (L - 1))`; extrapolation continues a line fit of the clock angle past
+position 15; the control is an edit of the same per-position norm in the PC 3-4 plane.
+
+| model type (5 seeds) | @24 unedited | @24 interpolated | @24 control | @32 unedited | @32 interpolated |
+|---|---|---|---|---|---|
+| complex | 0.84 | 0.92 | 0.84 | 0.17 | 0.46 |
+| block-diagonal | 0.83 | 0.94 | 0.83 | 0.11 | 0.44 |
+| dense 224, matched init | 0.80 | 0.94 | 0.79 | 0.11 | 0.39 |
+| dense 224, default init, lr 2.5e-4 | 0.74 | 0.93 | 0.74 | 0.06 | 0.43 |
+| dense 224, shared lr 2e-3 | 0.40 | 0.94 | 0.39 | 0.03 | 0.38 |
+| dense 160, shared lr 2e-3 | 0.38 | 0.92 | 0.38 | 0.04 | 0.36 |
+
+30/30 checkpoints improve at 24 (Wilcoxon p = 2e-6), 29/30 at 32. Extrapolation lowers accuracy in every
+group. Shifting the clock by k positions at length 16 does not redirect the copy (shifted-token hit rate
+0.06-0.19 vs 0.06-0.12 for the control); it breaks the shared-lr dense models (per-token 0.26-0.30) and
+barely touches the others. Prior art: Dong et al. (NeurIPS 2024) do the same interpolation on the
+positional vectors of 1.1B NoPE language models.
+
+**B. CRoPE audit (`experiments/lm_crope.py`, `results/lm_*`).** 40M-parameter RoPE LMs (8 blocks, width
+512, SwiGLU 512), 197M FineWeb-Edu tokens, AdamW (CRoPE used Muon), 3 lrs x 2 inits x 2 seeds. Validation
+loss at each model's best lr, default init / Gaussian 1/fan_in init: dense 3.920 / 3.928, CRoPE 3.936 /
+3.940, block-diagonal 3.935 / 3.935, half-width 3.975 / 3.974. CRoPE's win over its half-width baseline
+reproduces; the block-diagonal layer with the same parameters and no complex arithmetic matches it.
+
+**A. Init-scale x lr grid (`results/pd_*`, `scripts/grid_stats.py`, paper Fig. grid).** Round six's A
+outputs were lost when the scratch workspace expired before they were copied back; rerun in round seven
+(`scripts/unity_round7.sh`). The variance of every block weight is multiplied by c in {1/9, 1/3, 1, 3}
+(two-stream models from 1/3), lr in {2.5e-4 .. 4e-3}, tasks reverse@24, copy@32, skipcopy@24, 3 seeds:
+495 runs. Round six's default-init arm (and round seven's first submission of it) silently trained every
+"lr" at 2e-3 because `--lr-real` was missing; fixed and rerun (12 tasks).
+- Fit vs generalization: on reverse, 18/20 dense cells and all 30 two-stream cells fit the training
+  lengths (held-out exact match >= 0.99 in every seed); reverse@24 spans 0.16-0.84 (dense), 0.58-0.90
+  (block-diagonal), 0.57-0.87 (complex).
+- One effect or two: quadratic fit in log(lr/sqrt c) vs in (log lr, log c), nested F-test on reverse:
+  p = 0.001 dense, 0.03 block-diagonal, 0.003 complex. Init scale matters beyond the relative update
+  size (dense at c = 1/9 <= 0.37 everywhere). So DeepSeek's "one fix, not two" is not supported.
+- Default uniform init vs Gaussian of equal variance (c = 1/3): about the same curve on reverse.
+- Ranking: complex ahead of dense in 9/13 (reverse), 10/14 (copy), 6/8 (skipcopy) shared fitted cells;
+  block-diagonal in 6/13, 2/14, 1/8. Best reverse cells: dense 0.84 (c=1, 2e-3), complex 0.87 (c=3, 1e-3),
+  block-diagonal 0.90 (c=3, 4e-3, grid edge).
+
+**D. Block-diagonal at 30k steps (`results/long_reverse_complex_none_d160_diag_*`).** lr 2e-3, seeds 0-4:
+0.700 ± 0.123 at 24 (from 0.830 at 10k), against complex 0.881 ± 0.037 at 30k (Welch p = 0.027, perm p =
+0.020). Every seed fits the training lengths. Not lr-tuned at 30k. Clock steering on these checkpoints
+(`results/_figs/clock/clock_steer_long_diag.json`): re-spaced 0.922 ± 0.107, control 0.683, extrapolated
+0.588.

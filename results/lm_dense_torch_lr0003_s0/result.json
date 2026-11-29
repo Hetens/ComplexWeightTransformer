@@ -1,0 +1,95 @@
+{
+  "config": {
+    "attn": "dense",
+    "init": "torch",
+    "lr": 0.003,
+    "seed": 0,
+    "data_dir": "data/fineweb_edu",
+    "out_dir": "results",
+    "tag_prefix": "lm",
+    "d_model": 512,
+    "n_layers": 8,
+    "n_heads": 8,
+    "d_ff": 512,
+    "seq_len": 512,
+    "batch_size": 64,
+    "steps": 6000,
+    "warmup": 200,
+    "min_lr_frac": 0.2,
+    "weight_decay": 0.1,
+    "grad_clip": 1.0,
+    "rope_base": 5000.0,
+    "eval_every": 500,
+    "eval_batches": 40,
+    "vocab_size": 50257,
+    "device": "auto",
+    "skip_done": true
+  },
+  "optimizer": "AdamW (CRoPE used Muon)",
+  "params_total": 40421376,
+  "params_attention": 8389632,
+  "final_val_loss": 3.934795778989792,
+  "curve": [
+    {
+      "step": 500,
+      "train_loss": 5.118436813354492,
+      "val_loss": 5.037501955032349
+    },
+    {
+      "step": 1000,
+      "train_loss": 4.656216621398926,
+      "val_loss": 4.604283690452576
+    },
+    {
+      "step": 1500,
+      "train_loss": 4.186407566070557,
+      "val_loss": 4.432650756835938
+    },
+    {
+      "step": 2000,
+      "train_loss": 4.283299446105957,
+      "val_loss": 4.323069560527801
+    },
+    {
+      "step": 2500,
+      "train_loss": 4.221364974975586,
+      "val_loss": 4.241515183448792
+    },
+    {
+      "step": 3000,
+      "train_loss": 4.166240215301514,
+      "val_loss": 4.17776871919632
+    },
+    {
+      "step": 3500,
+      "train_loss": 4.087528228759766,
+      "val_loss": 4.1168860495090485
+    },
+    {
+      "step": 4000,
+      "train_loss": 4.038675785064697,
+      "val_loss": 4.063496530056
+    },
+    {
+      "step": 4500,
+      "train_loss": 3.879699945449829,
+      "val_loss": 4.016023582220077
+    },
+    {
+      "step": 5000,
+      "train_loss": 3.850557327270508,
+      "val_loss": 3.976886677742004
+    },
+    {
+      "step": 5500,
+      "train_loss": 3.8486709594726562,
+      "val_loss": 3.9482122719287873
+    },
+    {
+      "step": 6000,
+      "train_loss": 3.7806777954101562,
+      "val_loss": 3.934795778989792
+    }
+  ],
+  "wall_sec": 1470.2
+}

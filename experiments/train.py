@@ -39,6 +39,7 @@ class TrainConfig:
     complex_act: str = "crelu"       # crelu | modrelu
     real_act: str = "gelu"           # gelu | relu (real models only)
     real_init: str = "torch"         # torch | unit (real models only; see ModelConfig)
+    init_scale: float = 1.0          # multiplies the std of every block linear weight (see ModelConfig)
     learn_imag: bool = False
     algebra: str = "complex"         # complex only: complex | split | dual | diag
     max_T: int = 256
@@ -96,6 +97,28 @@ def _init_wandb(cfg: TrainConfig, tag: str):
     )
 
 
+@torch.no_grad()
+def in_distribution_eval(model, task: TaskConfig, cfg: TrainConfig, dev, n: int = 4096) -> dict:
+    """Held-out answer-token loss and accuracy at the training lengths (train_min..train_max).
+
+    The last training batch's loss is one noisy batch; this is the in-distribution number to hold fixed
+    when comparing out-of-length accuracy across settings. Its own generator leaves the global RNG alone.
+    """
+    model.eval()
+    gen = torch.Generator().manual_seed(99_000 + cfg.seed)
+    loss_sum = tok_hit = tok_n = seq_hit = 0.0
+    for _ in range(n // 256):
+        X, Y, M = make_batch(task, 256, cfg.train_min, cfg.train_max, device=dev, generator=gen)
+        logits = model(X)
+        loss_sum += F.cross_entropy(logits[M], Y[M], reduction="sum").item()
+        hit = (logits.argmax(-1) == Y) & M
+        tok_hit += hit.sum().item()
+        tok_n += M.sum().item()
+        seq_hit += (hit.sum(1) == M.sum(1)).sum().item()
+    model.train()
+    return {"loss": loss_sum / tok_n, "token_acc": tok_hit / tok_n, "seq_acc": seq_hit / (n // 256 * 256)}
+
+
 def run(cfg: TrainConfig) -> dict:
     if cfg.smoke:
         cfg = _apply_smoke(cfg)
@@ -111,6 +134,7 @@ def run(cfg: TrainConfig) -> dict:
             mlp_ratio=cfg.mlp_ratio, field=cfg.field, pe=cfg.pe, max_T=cfg.max_T,
             rope_base=cfg.rope_base, learn_imag=cfg.learn_imag, complex_act=cfg.complex_act,
             algebra=cfg.algebra, real_act=cfg.real_act, real_init=cfg.real_init,
+            init_scale=cfg.init_scale,
         )
     ).to(dev)
 
@@ -144,6 +168,7 @@ def run(cfg: TrainConfig) -> dict:
                 wb.log({"loss": float(loss.item()), "lr": sched.get_last_lr()[0]}, step=step)
 
     evals = {str(L): evaluate(model, task, L, cfg.eval_seqs, dev, cfg.eval_batch) for L in cfg.eval_lengths}
+    id_eval = in_distribution_eval(model, task, cfg, dev)
     result = {
         "config": asdict(cfg),
         "real_params": model.num_real_params(),
@@ -151,6 +176,7 @@ def run(cfg: TrainConfig) -> dict:
         "final_loss": float(loss.item()),
         "history": history,
         "evals": evals,
+        "id_eval": id_eval,
     }
 
     out = Path(cfg.out_dir) / tag

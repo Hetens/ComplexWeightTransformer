@@ -13,6 +13,8 @@ Read-only. Prints:
   8. the clock fit by block and attention to the source token (experiments.activation_probe outputs)
   9. the confirmatory replication: five new seeds (5-9, results/conf_*) of the four key configurations at
      the learning rates already selected from seeds 0-4, so these comparisons involve no selection
+ 10. clock steering: the input clock re-spaced into the trained range at inference (experiments.clock_steer)
+ 11. the CRoPE language-model audit (experiments.lm_crope)
 
 "Best learning rate" maximizes the five-seed mean exact match at length 24, the same metric that is then
 compared. The significance tests do not correct for that selection.
@@ -110,7 +112,8 @@ def main(results_dir: str = "results") -> None:
     long = {}
     for label, pat in [("complex d160, lr 2e-3", "long_reverse_complex_none_d160_s*"),
                        ("dense d224, lr 2.5e-4", "long_reverse_real_none_d224_wide-lr25e4_s*"),
-                       ("dense d224, lr 2e-3", "long_reverse_real_none_d224_matched_s*")]:
+                       ("dense d224, lr 2e-3", "long_reverse_real_none_d224_matched_s*"),
+                       ("block-diagonal, lr 2e-3", "long_reverse_complex_none_d160_diag_s*")]:
         v = [json.loads(Path(f).read_text())["evals"][str(L)]["seq_acc"]
              for f in sorted(glob.glob(str(Path(results_dir) / pat / "result.json")))]
         long[label] = np.array(v)
@@ -119,6 +122,21 @@ def main(results_dir: str = "results") -> None:
     r = stats.ttest_ind(a, b, equal_var=False)
     print(f"  complex vs dense at 2.5e-4: gap {a.mean() - b.mean():+.3f}  Welch p {r.pvalue:.3f}  "
           f"perm p {perm_p(a, b):.3f}  CI [{r.confidence_interval().low:+.3f}, {r.confidence_interval().high:+.3f}]")
+    d = long["block-diagonal, lr 2e-3"]
+    r = stats.ttest_ind(a, d, equal_var=False)
+    d10 = runs("complex+none-diag", 160, 2e-3).seq_acc.values
+    print(f"  complex vs block-diagonal at 30k: gap {a.mean() - d.mean():+.3f}  Welch p {r.pvalue:.3f}  "
+          f"perm p {perm_p(a, d):.3f}  CI [{r.confidence_interval().low:+.3f}, {r.confidence_interval().high:+.3f}]")
+    r = stats.ttest_ind(d10, d, equal_var=False)
+    print(f"  block-diagonal 10k {ms(d10)} -> 30k {ms(d)}: change {d.mean() - d10.mean():+.3f}  Welch p {r.pvalue:.3f}")
+    sp = Path(results_dir) / "_figs/clock/clock_steer_long_diag.json"
+    if sp.exists():
+        st = json.loads(sp.read_text())
+        for Ls in ("24", "32"):
+            g = lambda k: ms([v["repair"][Ls][k]["seq_acc"] for v in st.values()]).split(" (")[0]
+            print(f"  block-diagonal 30k, clock edit @{Ls}: unedited {g('baseline')}  re-spaced "
+                  f"{g('interpolate_first_clock')}  control {g('interpolate_first_control')}  "
+                  f"extrapolated {g('extrapolate_first_clock')}")
 
     print("\n== 5. clock ablation (token acc @16) and clock reliance")
     recs = {}
@@ -244,6 +262,49 @@ def main(results_dir: str = "results") -> None:
           f"{r10.confidence_interval().high:+.3f}]")
     d4 = runs("complex+none-diag", 160, 4e-3).seq_acc.values
     print(f"  block-diagonal at 4e-3 (seeds 0-4): {ms(d4)}")
+
+    print("\n== 10. clock steering (results/_figs/clock/clock_steer.json, experiments.clock_steer)")
+    steer = json.loads((Path(results_dir) / "_figs/clock/clock_steer.json").read_text())
+    groups: dict[str, list] = {}
+    for name, rec in steer.items():
+        groups.setdefault(name.rsplit("_s", 1)[0], []).append(rec)
+    keys = ("baseline", "interpolate_first_clock", "interpolate_first_control", "interpolate_all_clock",
+            "extrapolate_first_clock", "extrapolate_first_control")
+    for Ls in ("24", "32"):
+        print(f"  exact match @{Ls}: " + " | ".join(keys))
+        for g, recs in groups.items():
+            print(f"    {g:46s} " + "  ".join(ms([r['repair'][Ls][k]['seq_acc'] for r in recs]).split(' (')[0]
+                                                for k in keys))
+        up = sum(r["repair"][Ls]["interpolate_first_clock"]["seq_acc"] > r["repair"][Ls]["baseline"]["seq_acc"]
+                 for r in steer.values())
+        print(f"    interpolation (second block) beats unedited in {up}/{len(steer)} checkpoints")
+        b = np.array([r["repair"][Ls]["baseline"]["seq_acc"] for r in steer.values()])
+        i = np.array([r["repair"][Ls]["interpolate_first_clock"]["seq_acc"] for r in steer.values()])
+        print(f"    across all checkpoints: unedited range {b.min():.2f}-{b.max():.2f}, "
+              f"interpolated range {i.min():.2f}-{i.max():.2f}; paired Wilcoxon p {stats.wilcoxon(i, b).pvalue:.2g}")
+    print("  shift test @16, edit at the second block (correct = still copies the right token; "
+          "shift_hit = copies the token k away instead)")
+    for k in ("1", "3"):
+        for g, recs in groups.items():
+            f = lambda kind, m: np.mean([r["shift"][k][kind][m] for r in recs])
+            print(f"    k={k} {g:46s} correct {f('first_clock', 'correct'):.2f}  shift_hit clock "
+                  f"{f('first_clock', 'shift_hit'):.2f} vs control {f('first_control', 'shift_hit'):.2f}")
+
+    print("\n== 11. CRoPE language-model audit (results/lm_*, experiments.lm_crope): final val loss")
+    lm: dict[tuple, list] = {}
+    params = {}
+    for f in sorted(glob.glob(str(Path(results_dir) / "lm_*" / "result.json"))):
+        r = json.loads(Path(f).read_text())
+        c = r["config"]
+        lm.setdefault((c["attn"], c["init"], c["lr"]), []).append(r["final_val_loss"])
+        params[c["attn"]] = (r["params_total"], r["params_attention"])
+    for init in ("torch", "unit"):
+        for attn in ("dense", "crope", "diag", "half"):
+            cells = {lr: v for (a, i, lr), v in lm.items() if a == attn and i == init}
+            best = min(cells, key=lambda lr: np.mean(cells[lr]))
+            grid = "  ".join(f"{lr:g}: {np.mean(v):.4f}" for lr, v in sorted(cells.items()))
+            print(f"  {init:5s} {attn:5s} params {params[attn][0] / 1e6:.2f}M (attn {params[attn][1] / 1e6:.2f}M)  "
+                  f"{grid}  | best {best:g} {np.mean(cells[best]):.4f} (seeds {[round(x, 4) for x in cells[best]]})")
 
 
 if __name__ == "__main__":

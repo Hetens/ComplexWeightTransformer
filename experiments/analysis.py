@@ -29,6 +29,8 @@ def load_results(results_dir: str = "results") -> pd.DataFrame:
     for f in glob.glob(str(Path(results_dir) / "*" / "result.json")):
         d = json.loads(Path(f).read_text())
         c = d["config"]
+        if "field" not in c:  # language-model runs (experiments.lm_crope) have no task or length evals
+            continue
         base = dict(
             tag=Path(f).parent.name, field=c["field"], pe=c["pe"], dim=c["dim"],
             task=c["task"], seed=c["seed"], learn_imag=bool(c.get("learn_imag", False)),

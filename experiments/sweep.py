@@ -49,6 +49,7 @@ class SweepConfig:
     # Initialization of the real models' linear layers: torch (committed runs) or unit, which matches the
     # complex layers' per-weight variance 1/fan_in (see complexnn.models.ModelConfig.real_init).
     real_init: str = "torch"
+    init_scale: float = 1.0           # std multiplier on every block linear weight (all fields; see ModelConfig)
     save_model: bool = True           # dump model.pt for the phase-spectrum probe (experiments.phase_probe)
     eval_batch: int = 256             # lower for long-context evals: attention is O(batch * T^2)
     device: str = "auto"
@@ -126,7 +127,7 @@ def main(cfg: SweepConfig):
     base = TrainConfig(
         n_layers=cfg.n_layers, train_min=cfg.train_min, train_max=cfg.train_max,
         eval_lengths=cfg.eval_lengths, max_T=cfg.max_T, steps=cfg.steps, warmup=cfg.warmup,
-        complex_act=cfg.complex_act, real_act=cfg.real_act, real_init=cfg.real_init, save_model=cfg.save_model, eval_batch=cfg.eval_batch,
+        complex_act=cfg.complex_act, real_act=cfg.real_act, real_init=cfg.real_init, init_scale=cfg.init_scale, save_model=cfg.save_model, eval_batch=cfg.eval_batch,
         device=cfg.device, out_dir=cfg.out_dir,
         wandb=cfg.wandb, wandb_project=cfg.wandb_project, wandb_entity=cfg.wandb_entity,
         wandb_group=group, wandb_mode=cfg.wandb_mode,

@@ -41,6 +41,10 @@ class ModelConfig:
     # variance the complex layers use (complexnn.layers.complex_kaiming_ with gain 1), so the two
     # families start at the same activation scale.
     real_init: str = "torch"
+    # Multiplies the standard deviation of every linear weight inside the blocks, after the init above
+    # (real nn.Linear weights; complex A and B). 1.0 leaves the init untouched, so default runs are
+    # unchanged. Used for the init-scale x learning-rate grid (scripts/unity_round6.sh, arm A).
+    init_scale: float = 1.0
 
 
 # ----------------------------------------------------------------- real stack
@@ -123,6 +127,14 @@ class TransformerLM(nn.Module):
             self.blocks = nn.ModuleList(_ComplexBlock(cfg) for _ in range(cfg.n_layers))
             self.norm_f = ComplexRMSNorm(cfg.dim)
             self.head = nn.Linear(2 * cfg.dim, cfg.vocab_size, bias=False)  # reads [Re ‖ Im]
+        if cfg.init_scale != 1.0:
+            with torch.no_grad():
+                for m in self.blocks.modules():
+                    if isinstance(m, nn.Linear):
+                        m.weight.mul_(cfg.init_scale)
+                    elif isinstance(m, ComplexLinear):
+                        m.A.mul_(cfg.init_scale)
+                        m.B.mul_(cfg.init_scale)
 
     def forward(self, idx: Tensor) -> Tensor:
         B, T = idx.shape

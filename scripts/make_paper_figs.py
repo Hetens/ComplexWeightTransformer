@@ -14,6 +14,7 @@ categorical set (dataviz reference palette, checked on a white surface).
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -667,6 +668,54 @@ def fig_lr(df, L: int = 24):
     return fig
 
 
+STEER_GROUPS = [  # run-name stem -> label, color (same entity colors as fig_clock_reliance)
+    ("clock_reverse_complex_none_d160", "complex", "#2a78d6"),
+    ("clock_reverse_complex_none_d160_diag", "block-diagonal", "#d1495b"),
+    ("clock_reverse_real_none_d224_wide-unit-lr2e3", "dense 224, matched init", "#12876f"),
+    ("clock_reverse_real_none_d224_wide-lr25e4", "dense 224, default init, best lr", "#b06a00"),
+    ("clock_reverse_real_none_d224_matched", "dense 224, shared lr", "#eda100"),
+    ("clock_reverse_real_none_d160_wide", "dense 160, shared lr", "#eda100"),
+]
+
+
+def fig_clock_steer(path: Path):
+    """Exact match on reverse with the input clock re-spaced into the trained range (experiments.clock_steer).
+
+    One row per model type, one panel per test length. Hollow circle: unedited; filled circle: clock
+    interpolated at the input of the second block; cross: an edit of the same size in PCs 3-4.
+    """
+    if not path.exists():
+        return None
+    rec = json.loads(path.read_text())
+    fig, axes = plt.subplots(1, 2, figsize=(6.4, 2.5), sharey=True)
+    for ax, L in zip(axes, ("24", "32")):
+        for y, (stem, label, color) in enumerate(STEER_GROUPS):
+            runs = [v for k, v in rec.items() if k.rsplit("_s", 1)[0] == stem]
+            get = lambda key: np.array([r["repair"][L][key]["seq_acc"] for r in runs])
+            base, interp, ctrl = (get("baseline"), get("interpolate_first_clock"),
+                                  get("interpolate_first_control"))
+            yy = len(STEER_GROUPS) - 1 - y
+            ax.plot([base.mean(), interp.mean()], [yy, yy], color=color, linewidth=1.2, zorder=2)
+            ax.scatter([base.mean()], [yy], s=30, color="white", edgecolors=color, linewidths=1.2, zorder=3)
+            ax.scatter([interp.mean()], [yy], s=30, color=color, zorder=4)
+            ax.scatter([ctrl.mean()], [yy], s=22, marker="x", color=MUTED, linewidths=1.0, zorder=3)
+        ax.set_title(f"reverse, length {L}", color=INK, fontweight="bold")
+        ax.set_xlim(-0.02, 1.0)
+        ax.set_yticks(range(len(STEER_GROUPS)))
+        ax.set_yticklabels([g[1] for g in STEER_GROUPS][::-1])
+        _style_axis(ax)
+        ax.grid(axis="x", color=GRID, linewidth=0.5)
+        ax.grid(axis="y", visible=False)
+    handles = [Line2D([], [], marker="o", color=INK2, markerfacecolor="white", linewidth=0, label="unedited"),
+               Line2D([], [], marker="o", color=INK2, linewidth=0, label="clock re-spaced"),
+               Line2D([], [], marker="x", color=MUTED, linewidth=0, label="same-size edit, PCs 3–4")]
+    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, bbox_to_anchor=(0.55, -0.07),
+               labelcolor=INK2)
+    fig.supxlabel("exact match (mean over five seeds)", fontsize=8, color=INK2, y=0.06)
+    fig.tight_layout(rect=(0, 0.06, 1, 1))
+    return fig
+
+
 def main(results_dir: str = "results", out_dir: str = "paper/figs") -> None:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -687,6 +736,7 @@ def main(results_dir: str = "results", out_dir: str = "paper/figs") -> None:
         ("fig_clock_reliance", fig_clock_reliance(results_dir)),
         ("fig_clock_segments",
          fig_clock_segments(Path(results_dir) / "_figs/clock/clock_metrics_v2.json")),
+        ("fig_clock_steer", fig_clock_steer(Path(results_dir) / "_figs/clock/clock_steer.json")),
     ]
     for name, fig in figs:
         if fig is None:

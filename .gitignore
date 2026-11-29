@@ -74,6 +74,16 @@ results/long_*/*
 !results/conf_*/
 results/conf_*/*
 !results/conf_*/result.json
+# rounds six and seven (scripts/unity_round6.sh, unity_round7.sh): the CRoPE language-model audit (lm_),
+# the init-scale x learning-rate grid (pd_), and the clock-steering outputs
+!results/lm_*/
+results/lm_*/*
+!results/lm_*/result.json
+!results/pd_*/
+results/pd_*/*
+!results/pd_*/result.json
+!results/_figs/clock/clock_steer.json
+!results/_figs/clock/clock_steer_long_diag.json
 experiments/data/cache/
 *.pt
 *.ckpt

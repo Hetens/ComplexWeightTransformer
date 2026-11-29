@@ -29,12 +29,28 @@ complex+NoPE 160 complex = 320 real coordinates, 3.09M params). Separate compari
 - **Initialization explains the learning-rate sensitivity.** PyTorch's default `nn.Linear` init gives
   weight variance 1/(3 fan_in); the complex layers use 1/fan_in. With the larger init the dense model
   scores 0.78–0.80 from 5e-4 to 2e-3 instead of collapsing to 0.41 at 2e-3.
-- **Complex arithmetic is not needed.** A block-diagonal layout `[[A,0],[0,B]]` with the same width,
-  parameters and init scale scores 0.83 and is as insensitive to the learning rate; split-complex scores
-  0.85, dual 0.75.
+- **Complex arithmetic is not needed at 10k steps.** A block-diagonal layout `[[A,0],[0,B]]` with the
+  same width, parameters and init scale scores 0.83 and is as insensitive to the learning rate;
+  split-complex scores 0.85, dual 0.75. At 30k steps at the same lr (untuned) it drops to 0.70 ± 0.12
+  while complex reaches 0.88 (p = 0.03); re-spacing its clock restores 0.92.
+- **Relative update size explains only part of the learning-rate and init effects.** A grid of init-variance multipliers
+  c ∈ {1/9, 1/3, 1, 3} × five learning rates × three tasks (495 runs, `scripts/grid_stats.py`): accuracy
+  is not a function of lr/√c (nested F-test p ≤ 0.03 for every model on reverse); at equal fit to the
+  training lengths, reverse@24 spans 0.16–0.84 for dense; PyTorch's uniform default behaves like a
+  Gaussian of the same variance; which layer type is ahead depends on the cell and the task.
 - **A positional "clock".** In every reverse checkpoint probed, the position-averaged hidden state traces
   a curve whose angle grows with position over the training range and then flattens; most errors fall on
   the flattened positions. How much a model depends on it differs by training setup, not by layer type.
+- **Re-spacing the clock repairs every model.** At inference, moving the input clock of a longer input
+  back into the trained range (two dimensions of the hidden state, one block, no retraining) lifts every
+  model type to 0.92–0.94 at length 24, including the 0.40 shared-lr baseline; 29 of 30 checkpoints also
+  improve at length 32. A same-size edit in other directions does nothing, and extrapolating the clock
+  hurts (`experiments/clock_steer.py`). This is a small-scale version of the positional-vector
+  interpolation of Dong et al. (NeurIPS 2024).
+- **The same holds for a published layer at 40M parameters.** In language models on 197M FineWeb-Edu
+  tokens, CRoPE's complex-tied attention beats its half-width baseline by 0.03–0.04 nats, but a
+  block-diagonal layer with the same parameters and no complex arithmetic matches CRoPE within 0.005
+  (`experiments/lm_crope.py`, 48 runs).
 - **No phase structure in the weights.** Pooled query/key weight phases are as uniform as at
   initialization (1 of 72 tests at p < 0.05). RoPE models pass the test too, so it only rules out
   rotations stored directly in the weights.
