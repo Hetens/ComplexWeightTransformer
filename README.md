@@ -16,7 +16,7 @@ and `scripts/paper_stats.py` the rest, except the p-values in the first and last
 Welch tests on the same per-seed scores. Write-up: [`docs/lesswrong-draft.md`](docs/lesswrong-draft.md)
 (the paper is kept outside the repo); the full running log is [`docs/results.md`](docs/results.md).
 
-**The gap under four ways of training the dense baseline** (real+NoPE width 224, 3.02M params, vs
+**The gap under five ways of training the dense baseline** (real+NoPE width 224, 3.02M params, vs
 complex+NoPE 160 complex = 320 real coordinates, 3.09M params). Separate comparisons, not cumulative.
 Mean ± standard deviation over 5 seeds, except the dense model in the last row (3 seeds). Gaps are computed
 from unrounded means, so they can differ by 0.01 from the rounded columns:
