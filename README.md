@@ -9,14 +9,17 @@ length generalization on order reversal (0.86 vs 0.41 at 1.5x the training lengt
 parameter-matched real+NoPE model). Most of that gap was the baseline's learning rate and initialization,
 not complex numbers.
 
-## Results (reverse, exact match at length 24 = 1.5x the longest training input, 5 seeds)
+## Results (reverse, exact match at length 24 = 1.5x the longest training input)
 
-Every number below is printed by `scripts/paper_stats.py` from the committed `results/`. Write-up:
-[`docs/lesswrong-draft.md`](docs/lesswrong-draft.md) (the paper is kept outside the repo; arXiv link to
-come); the full running log is [`docs/results.md`](docs/results.md).
+The numbers below come from the committed `results/`: `scripts/grid_stats.py` prints the grid statistics
+and `scripts/paper_stats.py` the rest, except the p-values in the first and last table rows, which are
+Welch tests on the same per-seed scores. Write-up: [`docs/lesswrong-draft.md`](docs/lesswrong-draft.md)
+(the paper is kept outside the repo); the full running log is [`docs/results.md`](docs/results.md).
 
 **The gap under four ways of training the dense baseline** (real+NoPE width 224, 3.02M params, vs
-complex+NoPE 160 complex = 320 real coordinates, 3.09M params). Separate comparisons, not cumulative:
+complex+NoPE 160 complex = 320 real coordinates, 3.09M params). Separate comparisons, not cumulative.
+Mean ± standard deviation over 5 seeds, except the dense model in the last row (3 seeds). Gaps are computed
+from unrounded means, so they can differ by 0.01 from the rounded columns:
 
 | dense baseline trained with | steps | dense | complex | gap | Welch p |
 |---|---|---|---|---|---|
@@ -24,8 +27,12 @@ complex+NoPE 160 complex = 320 real coordinates, 3.09M params). Separate compari
 | its best lr (2.5e-4), default init | 10k | 0.75 ± 0.07 | 0.86 ± 0.02 | 0.10 | 0.03 |
 | shared lr 2e-3, matched init (Gaussian, variance 1/fan_in) | 10k | 0.80 ± 0.11 | 0.86 ± 0.02 | 0.05 | 0.34 |
 | its best lr, default init | 30k | 0.88 ± 0.04 | 0.88 ± 0.04 | 0.01 | 0.81 |
-| shared lr, default init | 30k | 0.44 ± 0.11 | 0.88 ± 0.04 | 0.44 | — |
+| shared lr, default init | 30k | 0.44 ± 0.11 (3 seeds) | 0.88 ± 0.04 | 0.44 | 0.01 |
 
+- **New seeds agree.** At the learning rates already chosen, seeds 5–9 again put complex ahead of the dense
+  model at its best learning rate (gap 0.13, p = 0.004; all ten seeds 0.12, p = 0.0002) and not
+  significantly ahead of the dense model with matched init (gap 0.03, p = 0.52; all ten seeds 0.04,
+  p = 0.21).
 - **Initialization explains the learning-rate sensitivity.** PyTorch's default `nn.Linear` init gives
   weight variance 1/(3 fan_in); the complex layers use 1/fan_in. With the larger init the dense model
   scores 0.78–0.80 from 5e-4 to 2e-3 instead of collapsing to 0.41 at 2e-3.
@@ -47,8 +54,8 @@ complex+NoPE 160 complex = 320 real coordinates, 3.09M params). Separate compari
   improve at length 32. A same-size edit in other directions does nothing, and extrapolating the clock
   hurts (`experiments/clock_steer.py`). This is a small-scale version of the positional-vector
   interpolation of Dong et al. (NeurIPS 2024).
-- **The same holds for a published layer at 40M parameters.** In language models on 197M FineWeb-Edu
-  tokens, CRoPE's complex-tied attention beats its half-width baseline by 0.03–0.04 nats, but a
+- **The same holds for a published layer in larger language models.** In 36.2M-parameter models (40.4M for
+  the full dense one) trained on 197M FineWeb-Edu tokens, CRoPE's complex-tied attention beats its half-width baseline by 0.03–0.04 nats, but a
   block-diagonal layer with the same parameters and no complex arithmetic matches CRoPE within 0.005
   (`experiments/lm_crope.py`, 48 runs).
 - **No phase structure in the weights.** Pooled query/key weight phases are as uniform as at
